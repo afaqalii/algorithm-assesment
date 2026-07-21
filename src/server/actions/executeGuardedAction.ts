@@ -97,6 +97,7 @@ export async function executeGuardedAction(
         return fail(describeGuardrailFailure(check.reason))
       }
 
+      // a concurrent second refund attempt gets a real Postgres uniqueness violation
       await tx.$executeRaw`SAVEPOINT refund_insert`
       try {
         await tx.refund.create({
@@ -110,6 +111,7 @@ export async function executeGuardedAction(
         })
         await tx.$executeRaw`RELEASE SAVEPOINT refund_insert`
       } catch (error) {
+        // fails safely
         if (isUniqueConstraintViolation(error)) {
           await tx.$executeRaw`ROLLBACK TO SAVEPOINT refund_insert`
           return fail(
@@ -136,6 +138,7 @@ export async function executeGuardedAction(
         return fail(describeGuardrailFailure(check.reason))
       }
 
+      // change order status to "cancelled"
       const updated = await tx.order.updateMany({
         where: { id: order.id, status: 'placed' },
         data: { status: 'cancelled' },
@@ -145,7 +148,7 @@ export async function executeGuardedAction(
           'Order state changed before cancellation could complete (likely already shipped).',
         )
       }
-
+      // mark action as executed
       await tx.proposedAction.update({
         where: { id: action.id },
         data: { status: 'executed' },

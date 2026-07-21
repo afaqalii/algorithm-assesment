@@ -184,19 +184,12 @@ function parseArguments(rawArguments: string): unknown {
   }
 }
 
-// Groq wraps a provider error's own message in a stringified JSON body
-// (e.g. `400 {"error":{"message":"...","code":"tool_use_failed",...}}`) —
-// not something a reviewer should have to parse by eye in the queue.
-// Pull out just the human-readable message, ignoring status code, error
-// type, and the raw `failed_generation` payload.
 function extractFailureReason(error: unknown): string {
   if (!(error instanceof Error)) return 'Unknown agent error.'
 
   if (error instanceof Groq.APIError) {
     const body = error.error as
-      | { error?: { message?: string }; message?: string }
-      | null
-      | undefined
+      { error?: { message?: string }; message?: string } | null | undefined
     const nestedMessage = body?.error?.message ?? body?.message
     if (typeof nestedMessage === 'string') return nestedMessage
   }
