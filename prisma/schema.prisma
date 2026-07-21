@@ -1,0 +1,206 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Seed data
+// ---------------------------------------------------------------------------
+
+model Customer {
+  id    Int    @id @default(autoincrement())
+  name  String
+  email String @unique
+
+  orders           Order[]
+  supportRequests  SupportRequest[]
+
+  @@map("customers")
+}
+
+enum OrderStatus {
+  placed
+  shipped
+  delivered
+  cancelled
+}
+
+model Order {
+  id             Int         @id @default(autoincrement())
+  customerId     Int         @map("customer_id")
+  status         OrderStatus
+  amountPaid     Int         @map("amount_paid")
+  amountRefunded Int         @default(0) @map("amount_refunded")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  shippedAt      DateTime?   @map("shipped_at")
+
+  customer         Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  proposedActions  ProposedAction[]
+  refunds          Refund[]
+
+  @@map("orders")
+}
+
+// ---------------------------------------------------------------------------
+// Traceability
+// ---------------------------------------------------------------------------
+
+model SupportRequest {
+  id         Int      @id @default(autoincrement())
+  customerId Int?     @map("customer_id")
+  rawText    String   @map("raw_text")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  customer  Customer?  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  agentRuns AgentRun[]
+
+  @@map("support_requests")
+}
+
+enum AgentRunStatus {
+  running
+  completed
+  failed
+}
+
+enum AgentRunOutcome {
+  auto_executed
+  escalated
+  rejected
+  error
+}
+
+model AgentRun {
+  id                Int             @id @default(autoincrement())
+  supportRequestId  Int             @map("support_request_id")
+  status            AgentRunStatus  @default(running)
+  finalResponse     String?         @map("final_response")
+  outcome           AgentRunOutcome?
+  startedAt         DateTime        @default(now()) @map("started_at")
+  completedAt       DateTime?       @map("completed_at")
+
+  supportRequest   SupportRequest    @relation(fields: [supportRequestId], references: [id], onDelete: Restrict)
+  toolCalls        ToolCall[]
+  proposedActions  ProposedAction[]
+
+  @@map("agent_runs")
+}
+
+model ToolCall {
+  id          Int      @id @default(autoincrement())
+  agentRunId  Int      @map("agent_run_id")
+  sequenceNo  Int      @map("sequence_no")
+  toolName    String   @map("tool_name")
+  inputJson   Json     @map("input_json")
+  outputJson  Json     @map("output_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  agentRun AgentRun @relation(fields: [agentRunId], references: [id], onDelete: Restrict)
+
+  @@unique([agentRunId, sequenceNo])
+  @@map("tool_calls")
+}
+
+// ---------------------------------------------------------------------------
+// Proposed actions (agent's non-mutating proposals) + guarded execution ledger
+// ---------------------------------------------------------------------------
+
+enum ActionType {
+  refund
+  cancellation
+  replacement
+  // No specific action proposed — the agent's explicit `escalate` fallback
+  // for low-confidence / unresolved-order cases (docs/02-tool-design.md).
+  escalation
+}
+
+enum GuardrailResult {
+  pass
+  fail
+}
+
+enum ProposedActionStatus {
+  auto_approved
+  pending
+  approved
+  rejected
+  executed
+  failed
+}
+
+model ProposedAction {
+  id               Int                   @id @default(autoincrement())
+  agentRunId       Int                   @map("agent_run_id")
+  orderId          Int?                  @map("order_id")
+  actionType       ActionType            @map("action_type")
+  payloadJson      Json                  @map("payload_json")
+  guardrailResult  GuardrailResult       @map("guardrail_result")
+  guardrailReason  String?               @map("guardrail_reason")
+  status           ProposedActionStatus  @default(pending)
+  reasoning        String
+  createdAt        DateTime              @default(now()) @map("created_at")
+
+  agentRun          AgentRun            @relation(fields: [agentRunId], references: [id], onDelete: Restrict)
+  order             Order?              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  refund            Refund?
+  reviewerDecisions ReviewerDecision[]
+
+  @@map("proposed_actions")
+}
+
+// ---------------------------------------------------------------------------
+// Money movement ledger — concurrency-critical (see docs/04-concurrency.md)
+// ---------------------------------------------------------------------------
+
+enum RefundStatus {
+  pending
+  succeeded
+  failed
+}
+
+model Refund {
+  id                Int          @id @default(autoincrement())
+  orderId           Int          @map("order_id")
+  proposedActionId  Int?         @unique @map("proposed_action_id")
+  amount            Int
+  status            RefundStatus @default(pending)
+  idempotencyKey    String       @unique @map("idempotency_key")
+  createdAt         DateTime     @default(now()) @map("created_at")
+
+  order          Order           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  proposedAction ProposedAction? @relation(fields: [proposedActionId], references: [id], onDelete: Restrict)
+
+  // NOTE: the concurrency-critical guarantee — at most one pending/succeeded
+  // refund per order — is a PARTIAL unique index Prisma cannot express in
+  // the schema DSL. It is added by hand in the generated migration SQL:
+  //   CREATE UNIQUE INDEX refunds_one_active_per_order
+  //     ON refunds (order_id) WHERE status IN ('pending', 'succeeded');
+  // See docs/04-concurrency.md and ARCHITECTURE.md "Design Decisions".
+  @@map("refunds")
+}
+
+// ---------------------------------------------------------------------------
+// Human review audit trail
+// ---------------------------------------------------------------------------
+
+enum ReviewerDecisionType {
+  approved
+  rejected
+}
+
+model ReviewerDecision {
+  id               Int                   @id @default(autoincrement())
+  proposedActionId Int                   @map("proposed_action_id")
+  reviewerName     String                @map("reviewer_name")
+  decision         ReviewerDecisionType
+  note             String?
+  decidedAt        DateTime              @default(now()) @map("decided_at")
+
+  proposedAction ProposedAction @relation(fields: [proposedActionId], references: [id], onDelete: Restrict)
+
+  @@map("reviewer_decisions")
+}
