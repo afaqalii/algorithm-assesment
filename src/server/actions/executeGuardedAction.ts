@@ -1,5 +1,5 @@
 import { prisma } from '#/db.js'
-import { Prisma } from '#/generated/prisma/client.js'
+import { Prisma } from '#/generated/prisma/client.ts'
 import {
   canCancel,
   canRefund,

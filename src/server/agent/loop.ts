@@ -36,7 +36,7 @@ import {
   createAgentRun,
   logToolCall,
 } from './traceability.js'
-import type { $Enums } from '#/generated/prisma/client.js'
+import type { $Enums } from '#/generated/prisma/client.ts'
 
 const groq = new Groq()
 const MODEL = process.env.GROQ_MODEL ?? 'llama-3.3-70b-versatile'

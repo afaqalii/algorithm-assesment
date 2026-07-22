@@ -1,5 +1,5 @@
 import { prisma } from '#/db.js'
-import type { Prisma, $Enums } from '#/generated/prisma/client.js'
+import type { Prisma, $Enums } from '#/generated/prisma/client.ts'
 
 export async function createAgentRun(
   supportRequestId: number,
